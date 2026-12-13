@@ -1,5 +1,4 @@
 import os
-import gzip
 import requests
 import joblib
 import numpy as np
@@ -11,8 +10,7 @@ app = Flask(__name__)
 CORS(app)
 
 MODEL_URL = os.environ.get("MODEL_URL")
-
-MODEL_PATH = "/tmp/farmerwise_final_model.pkl.gz"
+MODEL_PATH = "/tmp/farmerwise_model.pkl"
 
 features = [
     "soil_ph_h2o_0_5cm",
@@ -42,22 +40,15 @@ def load_model():
 
     print("Downloading FarmerWise ML model...")
 
-    response = requests.get(
-        MODEL_URL,
-        stream=True,
-        timeout=180
-    )
+    response = requests.get(MODEL_URL, timeout=180)
     response.raise_for_status()
 
     with open(MODEL_PATH, "wb") as file:
-        for chunk in response.iter_content(chunk_size=1024 * 1024):
-            if chunk:
-                file.write(chunk)
+        file.write(response.content)
 
     print("Model downloaded. Loading model...")
 
-    with gzip.open(MODEL_PATH, "rb") as file:
-        bundle = joblib.load(file)
+    bundle = joblib.load(MODEL_PATH)
 
     model = bundle["model"]
     features = bundle["features"]
@@ -89,21 +80,14 @@ def health():
 def predict():
     try:
         if model is None:
-            return jsonify({
-                "error": "ML model is not loaded"
-            }), 500
+            return jsonify({"error": "ML model is not loaded"}), 500
 
         data = request.get_json(silent=True)
 
         if not isinstance(data, dict):
-            return jsonify({
-                "error": "Please send input as JSON"
-            }), 400
+            return jsonify({"error": "Please send input as JSON"}), 400
 
-        missing = [
-            feature for feature in features
-            if feature not in data
-        ]
+        missing = [feature for feature in features if feature not in data]
 
         if missing:
             return jsonify({
@@ -129,7 +113,6 @@ def predict():
             values.append(value)
 
         input_data = np.array([values])
-
         probabilities = model.predict_proba(input_data)[0]
         classes = model.classes_
 
@@ -151,7 +134,6 @@ def predict():
 
     except Exception as error:
         print("Prediction error:", str(error))
-
         return jsonify({
             "success": False,
             "error": "Could not generate crop recommendations"
@@ -160,3 +142,5 @@ def predict():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+
+
