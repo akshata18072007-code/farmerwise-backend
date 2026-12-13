@@ -10,35 +10,27 @@ app = Flask(__name__)
 CORS(app)
 
 MODEL_URL = os.environ.get("MODEL_URL")
-MODEL_PATH = "/tmp/farmerwise_model.pkl"
+MODEL_PATH = "/tmp/farmerwise_new_model.pkl"
 
 features = [
-    "soil_ph_h2o_0_5cm",
-    "soil_total_n_g_kg_0_5cm",
-    "soil_soc_g_kg_0_5cm",
-    "soil_clay_pct_0_5cm",
-    "soil_sand_pct_0_5cm",
-    "soil_silt_pct_0_5cm",
-    "temp_mean_c",
-    "temp_max_c",
-    "temp_min_c",
-    "humidity_pct",
-    "rainfall_mm",
-    "solar_mj_m2_day",
-    "wind_m_s",
-    "elevation_m"
+    "N",
+    "P",
+    "K",
+    "ph",
+    "temperature",
+    "rainfall"
 ]
 
 model = None
 
 
 def load_model():
-    global model, features
+    global model
 
     if not MODEL_URL:
         raise RuntimeError("MODEL_URL environment variable is missing")
 
-    print("Downloading FarmerWise ML model...")
+    print("Downloading new FarmerWise model...")
 
     response = requests.get(MODEL_URL, timeout=180)
     response.raise_for_status()
@@ -46,14 +38,9 @@ def load_model():
     with open(MODEL_PATH, "wb") as file:
         file.write(response.content)
 
-    print("Model downloaded. Loading model...")
+    model = joblib.load(MODEL_PATH)
 
-    bundle = joblib.load(MODEL_PATH)
-
-    model = bundle["model"]
-    features = bundle["features"]
-
-    print("FarmerWise ML model loaded successfully!")
+    print("New FarmerWise model loaded successfully!")
 
 
 load_model()
@@ -87,7 +74,7 @@ def predict():
         if not isinstance(data, dict):
             return jsonify({"error": "Please send input as JSON"}), 400
 
-        missing = [feature for feature in features if feature not in data]
+        missing = [f for f in features if f not in data]
 
         if missing:
             return jsonify({
@@ -113,6 +100,7 @@ def predict():
             values.append(value)
 
         input_data = np.array([values])
+
         probabilities = model.predict_proba(input_data)[0]
         classes = model.classes_
 
@@ -141,6 +129,7 @@ def predict():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-
-
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 5000))
+    )
