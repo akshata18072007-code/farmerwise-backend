@@ -1,67 +1,162 @@
+import os
+import gzip
+import requests
+import joblib
+import numpy as np
+
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 
 app = Flask(__name__)
 CORS(app)
 
-CROPS = [
-    {"name": "Rice 🌾", "desc": "Water-loving cereal ideal for warm, humid climates and heavy rainfall.", "N": (60, 120), "P": (35, 60), "K": (35, 60), "ph": (5.5, 7.0), "temperature": (20, 32), "humidity": (75, 95), "rainfall": (150, 300)},
-    {"name": "Wheat 🌿", "desc": "Cool-season staple crop suited for moderate moisture and fertile soils.", "N": (50, 100), "P": (30, 60), "K": (30, 55), "ph": (6.0, 7.5), "temperature": (12, 24), "humidity": (45, 70), "rainfall": (50, 120)},
-    {"name": "Maize 🌽", "desc": "Versatile grain crop thriving in warm weather with balanced nutrients.", "N": (60, 110), "P": (35, 60), "K": (20, 45), "ph": (5.8, 7.2), "temperature": (18, 30), "humidity": (55, 78), "rainfall": (70, 150)},
-    {"name": "Cotton ☁️", "desc": "Warm-climate fiber crop suited for well-drained soils and moderate rainfall.", "N": (80, 130), "P": (35, 60), "K": (20, 45), "ph": (5.8, 7.5), "temperature": (22, 34), "humidity": (50, 75), "rainfall": (60, 130)},
-    {"name": "Sugarcane 🎋", "desc": "High-biomass tropical crop needing abundant water and nutrients.", "N": (90, 140), "P": (40, 70), "K": (40, 70), "ph": (6.0, 7.5), "temperature": (22, 35), "humidity": (65, 90), "rainfall": (140, 260)},
-    {"name": "Chickpea 🫘", "desc": "Drought-tolerant pulse crop needing low nitrogen and dry conditions.", "N": (20, 50), "P": (55, 85), "K": (60, 90), "ph": (6.0, 7.8), "temperature": (16, 26), "humidity": (15, 45), "rainfall": (35, 90)},
-    {"name": "Lentil 🌱", "desc": "Cool-season legume well adapted to low rainfall and residual moisture.", "N": (15, 40), "P": (50, 80), "K": (15, 35), "ph": (6.0, 7.5), "temperature": (15, 25), "humidity": (30, 60), "rainfall": (35, 85)},
-    {"name": "Coffee ☕", "desc": "Perennial plantation crop thriving in mild temperatures and high rainfall.", "N": (80, 120), "P": (20, 40), "K": (25, 45), "ph": (5.0, 6.5), "temperature": (18, 28), "humidity": (55, 80), "rainfall": (150, 260)},
-    {"name": "Groundnut 🥜", "desc": "Oilseed legume suited for sandy-loam soils and moderate rainfall.", "N": (20, 50), "P": (40, 70), "K": (25, 50), "ph": (5.8, 7.0), "temperature": (22, 32), "humidity": (50, 75), "rainfall": (50, 110)},
-    {"name": "Pigeon Pea 🌿", "desc": "Hardy pulse crop ideal for semi-arid regions and warm temperatures.", "N": (15, 45), "P": (50, 80), "K": (15, 35), "ph": (5.8, 7.5), "temperature": (22, 34), "humidity": (40, 68), "rainfall": (60, 130)},
-    {"name": "Banana 🍌", "desc": "Tropical fruit crop requiring high potassium, warmth, and moisture.", "N": (80, 120), "P": (65, 95), "K": (45, 70), "ph": (5.5, 7.0), "temperature": (24, 34), "humidity": (70, 92), "rainfall": (140, 250)},
-    {"name": "Mango 🥭", "desc": "Tropical orchard crop adapted to warm climates and distinct dry seasons.", "N": (15, 45), "P": (15, 40), "K": (25, 50), "ph": (5.5, 7.2), "temperature": (24, 36), "humidity": (45, 70), "rainfall": (80, 160)}
+MODEL_URL = os.environ.get("MODEL_URL")
+
+MODEL_PATH = "/tmp/farmerwise_final_model.pkl.gz"
+
+features = [
+    "soil_ph_h2o_0_5cm",
+    "soil_total_n_g_kg_0_5cm",
+    "soil_soc_g_kg_0_5cm",
+    "soil_clay_pct_0_5cm",
+    "soil_sand_pct_0_5cm",
+    "soil_silt_pct_0_5cm",
+    "temp_mean_c",
+    "temp_max_c",
+    "temp_min_c",
+    "humidity_pct",
+    "rainfall_mm",
+    "solar_mj_m2_day",
+    "wind_m_s",
+    "elevation_m"
 ]
 
-def score_crop(crop, inputs):
-    keys = ["N", "P", "K", "ph", "temperature", "humidity", "rainfall"]
-    total = 0
-    for k in keys:
-        low, high = crop[k]
-        val = inputs[k]
-        span = max(high - low, 1)
-        if low <= val <= high:
-            total += 100
-        elif val < low:
-            total += max(0, 100 - ((low - val) / span) * 100)
-        else:
-            total += max(0, 100 - ((val - high) / span) * 100)
-    return round(total / len(keys))
+model = None
 
-@app.route('/')
+
+def load_model():
+    global model, features
+
+    if not MODEL_URL:
+        raise RuntimeError("MODEL_URL environment variable is missing")
+
+    print("Downloading FarmerWise ML model...")
+
+    response = requests.get(
+        MODEL_URL,
+        stream=True,
+        timeout=180
+    )
+    response.raise_for_status()
+
+    with open(MODEL_PATH, "wb") as file:
+        for chunk in response.iter_content(chunk_size=1024 * 1024):
+            if chunk:
+                file.write(chunk)
+
+    print("Model downloaded. Loading model...")
+
+    with gzip.open(MODEL_PATH, "rb") as file:
+        bundle = joblib.load(file)
+
+    model = bundle["model"]
+    features = bundle["features"]
+
+    print("FarmerWise ML model loaded successfully!")
+
+
+load_model()
+
+
+@app.route("/", methods=["GET"])
 def home():
-    return "FarmerWise Backend is Running!"
+    return jsonify({
+        "message": "FarmerWise Crop Recommendation API is running"
+    })
 
-@app.route('/predict', methods=['POST'])
+
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify({
+        "status": "healthy",
+        "model_loaded": model is not None,
+        "features": features,
+        "number_of_features": len(features)
+    })
+
+
+@app.route("/predict", methods=["POST"])
 def predict():
-    data = request.get_json()
-    inputs = {
-        "N": float(data.get("N", 0)),
-        "P": float(data.get("P", 0)),
-        "K": float(data.get("K", 0)),
-        "ph": float(data.get("ph", 7.0)),
-        "temperature": float(data.get("temperature", 25.0)),
-        "humidity": float(data.get("humidity", 60.0)),
-        "rainfall": float(data.get("rainfall", 100.0))
-    }
+    try:
+        if model is None:
+            return jsonify({
+                "error": "ML model is not loaded"
+            }), 500
 
-    ranked = []
-    for crop in CROPS:
-        s = score_crop(crop, inputs)
-        ranked.append({
-            "name": crop["name"],
-            "desc": crop["desc"],
-            "score": s
+        data = request.get_json(silent=True)
+
+        if not isinstance(data, dict):
+            return jsonify({
+                "error": "Please send input as JSON"
+            }), 400
+
+        missing = [
+            feature for feature in features
+            if feature not in data
+        ]
+
+        if missing:
+            return jsonify({
+                "error": "Missing required input features",
+                "missing_features": missing
+            }), 400
+
+        values = []
+
+        for feature in features:
+            try:
+                value = float(data[feature])
+            except (TypeError, ValueError):
+                return jsonify({
+                    "error": f"Invalid numeric value for {feature}"
+                }), 400
+
+            if not np.isfinite(value):
+                return jsonify({
+                    "error": f"Invalid numeric value for {feature}"
+                }), 400
+
+            values.append(value)
+
+        input_data = np.array([values])
+
+        probabilities = model.predict_proba(input_data)[0]
+        classes = model.classes_
+
+        top_indices = np.argsort(probabilities)[::-1][:4]
+
+        recommendations = []
+
+        for index in top_indices:
+            recommendations.append({
+                "crop": str(classes[index]),
+                "probability": round(float(probabilities[index]), 4),
+                "score": round(float(probabilities[index]) * 100, 2)
+            })
+
+        return jsonify({
+            "success": True,
+            "recommendations": recommendations
         })
 
-    ranked.sort(key=lambda x: x["score"], reverse=True)
-    return jsonify({"recommendations": ranked[:4]})
+    except Exception as error:
+        print("Prediction error:", str(error))
 
-if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000)
+        return jsonify({
+            "success": False,
+            "error": "Could not generate crop recommendations"
+        }), 500
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
